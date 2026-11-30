@@ -466,6 +466,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, {"error": "Forbidden"})
+        if self.path.split("?")[0] == "/icon.png":
+            try:
+                with open(os.path.join(APP_DIR, "icon.png"), "rb") as f:
+                    return self._send(200, f.read(), "image/png")
+            except OSError:
+                return self._send(404, {"error": "Not found"})
         if self.path.split("?")[0] == "/":
             try:
                 with open(UI_PATH, "r", encoding="utf-8") as f:
