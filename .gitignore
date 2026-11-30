@@ -1,0 +1,17 @@
+# Your API keys, rules and plan are saved here. NEVER commit this folder.
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local secrets and exports
+.env
+*.ics
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
