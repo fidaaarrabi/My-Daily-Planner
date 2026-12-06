@@ -160,19 +160,14 @@ class GeminiBusy(RuntimeError):
 
 
 def call_gemini_resilient(api_key, model, system, user_text):
-    """Retry on overload, then fall back to other free Gemini models."""
+    """Try each available Gemini model once on overload or quota errors."""
     models = [model] + [m for m in GEMINI_FALLBACKS if m != model]
     last = None
     for m in models:
-        for attempt in range(2):
-            try:
-                return call_gemini(api_key, m, system, user_text)
-            except GeminiBusy as e:
-                last = e
-                if e.quota:
-                    break  # same model will not recover in seconds; try the next one
-                if attempt == 0:
-                    time.sleep(4)
+        try:
+            return call_gemini(api_key, m, system, user_text)
+        except GeminiBusy as e:
+            last = e
     raise last
 
 
@@ -181,7 +176,15 @@ def call_gemini(api_key, model, system, user_text):
         {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 16384,
+                **(
+                    {"thinkingConfig": {"thinkingLevel": "low"}}
+                    if model == "gemini-3.8-flash"
+                    else {}
+                ),
+            },
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -191,7 +194,7 @@ def call_gemini(api_key, model, system, user_text):
         headers={"content-type": "application/json", "x-goog-api-key": api_key},
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
