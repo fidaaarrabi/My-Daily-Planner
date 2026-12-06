@@ -310,7 +310,15 @@ function renderDay(){
   }
 
   const note = $('#note');
-  if (S.summary){ note.hidden = false; $('p', note).textContent = S.summary; } else note.hidden = true;
+  const selectedDate = d.toLocaleDateString(undefined, {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+  });
+  const workMinutes = evs.filter(e => e.category !== 'break')
+    .reduce((sum, e) => sum + Math.max(0, mins(e.end) - mins(e.start)), 0);
+  note.hidden = false;
+  $('p', note).textContent = evs.length
+    ? `${selectedDate}: ${evs.length} scheduled blocks, ${dur(workMinutes)} of work, ${nDone} completed.`
+    : `No activities scheduled for ${selectedDate} yet.`;
 
   const sheet = $('#sheet'); sheet.replaceChildren();
   if (busy){
