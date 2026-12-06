@@ -397,7 +397,7 @@ function setBusy(v){
 function jumpToPlan(){
   if (S.events.some(e => e.date === sel)) return;
   const today = iso(new Date()), dates = [...new Set(S.events.map(e => e.date))].sort();
-  const next = dates.find(x => x >= today) || dates[0];
+  const next = dates.find(x => x >= today);
   if (next){ sel = next; scrolled = false; }
 }
 async function build(){
@@ -458,7 +458,7 @@ $('#note').onclick = () => $('#note').classList.toggle('open');
 /* start */
 (async () => {
   try { S = await api('/api/state'); } catch (err){ toast(err.message, true); }
-  jumpToPlan(); renderAll(); autosize();
+  sel = iso(new Date()); renderAll(); autosize();
   if (!S.has_key) openSettings(true);
   setInterval(() => { if (!busy) renderDay(); }, 60000);
   setInterval(() => api('/api/ping').catch(() => {}), 15000);
