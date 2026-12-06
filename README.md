@@ -24,7 +24,7 @@ Hebrew, and an LLM builds and updates your schedule around your own rules.
  app window (ui.html, vanilla JS)
         |  fetch, localhost only, per-session token
         v
- planner.py  (Python standard library only)
+ planner.py  (Python + keyring)
    - local HTTP server
    - builds the prompt: rules + current plan + request
    - calls Gemini or Claude, asks for strict JSON
@@ -34,7 +34,7 @@ Hebrew, and an LLM builds and updates your schedule around your own rules.
 
 Design notes:
 
-- **Zero dependencies.** Only the Python standard library. No install step beyond Python itself.
+- **Secure credential storage.** API keys use the operating system credential store through Python keyring; no plaintext storage fallback.
 - **Structured output.** The model must return a JSON plan; the server validates each event and
   drops malformed ones. If the reply is unusable, the old plan is kept.
 - **Resilience.** Gemini overloads (HTTP 503) and quota limits trigger one retry, then fallback
@@ -45,7 +45,8 @@ Design notes:
 
 ## Setup
 
-1. Install Python 3.8 or newer.
+1. Install Python 3.10 or newer, then run `python -m pip install -r requirements.txt`.
+   On Linux, configure and unlock an OS Secret Service or KWallet backend; unsupported backends are rejected.
 2. Get an API key: [Google AI Studio](https://aistudio.google.com) (free tier available) or
    [Anthropic Console](https://console.anthropic.com) (paid).
 3. Run it:
@@ -55,10 +56,16 @@ Design notes:
 
 ## Privacy
 
-- Your key, rules and plan stay in the local `data/` folder, which is excluded from Git.
+- API keys are stored in the OS credential store (or supplied through `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` environment variables). Rules and plans stay in the local `data/` folder, excluded from Git.
+- Existing plaintext keys are migrated and verified before their config entries are removed. If migration fails or conflicts with an existing credential, the original file is kept. Old backups may still contain secrets; rotate previously exposed keys.
+- OS credential storage does not protect against all programs running as your OS user.
 - Requests go directly from your computer to the provider you choose.
 - On Gemini's free tier, Google may use submitted content to improve its products. Keep personal
   details out of your rules, or use a paid tier or Claude.
+
+## Tests
+
+Run `python -m unittest -v test_credentials` to test migration and storage with a fake vault (no real keys needed).
 
 ## Limitations
 
@@ -75,3 +82,4 @@ Design notes:
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
