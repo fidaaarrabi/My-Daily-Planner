@@ -6,7 +6,7 @@ You type what you need to do (today / this week / this month), the app sends it
 to Claude together with your saved rules and your current plan, and shows the
 updated timeline. Everything is saved on your computer in the "data" folder.
 
-No extra packages needed: only Python 3.8+. The window opens as a clean app
+Install requirements.txt for secure API key storage. The window opens as a clean app
 window using Chrome or Edge if you have them (or pywebview if you installed it).
 """
 import datetime as dt
@@ -294,26 +294,90 @@ def events_to_ics(events):
 # ----------------------------------------------------------------------------
 # App state shared by the server threads
 # ----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# API credentials (OS-backed keyring only)
+# -----------------------------------------------------------------------------
+KEYRING_SERVICE = "My-Daily-Planner"
+NATIVE_KEYRINGS = {
+    "keyring.backends.Windows", "keyring.backends.macOS",
+    "keyring.backends.SecretService", "keyring.backends.kwallet",
+}
+
+
+class CredentialStorageError(RuntimeError):
+    pass
+
+
+def credential_backend():
+    try:
+        import keyring
+        backend = keyring.get_keyring()
+        if type(backend).__module__ not in NATIVE_KEYRINGS:
+            raise CredentialStorageError("No supported OS credential store is active.")
+        return backend
+    except Exception:
+        raise CredentialStorageError(
+            "Secure credential storage is unavailable. Install requirements and unlock "
+            "your OS credential store, or use an environment variable for a new setup."
+        ) from None
+
+
+def read_credential(provider):
+    try:
+        return credential_backend().get_password(KEYRING_SERVICE, provider) or ""
+    except Exception:
+        raise CredentialStorageError("Could not read the OS credential store.") from None
+
+
+def store_credential(provider, key):
+    try:
+        backend = credential_backend()
+        backend.set_password(KEYRING_SERVICE, provider, key)
+        if backend.get_password(KEYRING_SERVICE, provider) != key:
+            raise CredentialStorageError("Credential verification failed.")
+    except Exception:
+        raise CredentialStorageError("Could not securely save the API key.") from None
+
+
+def migrate_credentials(cfg):
+    """Only remove plaintext after all legacy keys are securely verified."""
+    legacy = dict(cfg.get("keys", {}))
+    if cfg.get("api_key") and not legacy.get("anthropic"):
+        legacy["anthropic"] = cfg["api_key"]
+        cfg.setdefault("provider", "anthropic")
+    for provider in PROVIDERS:
+        key = legacy.get(provider)
+        if key:
+            existing = read_credential(provider)
+            if existing and existing != key:
+                raise CredentialStorageError(
+                    "A legacy API key conflicts with an existing OS credential. "
+                    "The original configuration was kept; resolve the conflict before restarting."
+                )
+            if not existing:
+                store_credential(provider, key)
+    if "keys" in cfg or "api_key" in cfg:
+        cleaned = dict(cfg)
+        cleaned.pop("keys", None)
+        cleaned.pop("api_key", None)
+        save_json(CONFIG_PATH, cleaned)
+        return cleaned
+    return cfg
+
+
 class AppState:
     def __init__(self):
         self.token = secrets.token_urlsafe(18)
         self.lock = threading.Lock()
         self.build_lock = threading.Lock()
         self.last_ping = 0.0
-        self.cfg = load_json(CONFIG_PATH, {})
-        # migrate the old single-key config (Claude only)
-        keys = self.cfg.setdefault("keys", {})
-        old_key = self.cfg.pop("api_key", "")
-        if old_key and not keys.get("anthropic"):
-            keys["anthropic"] = old_key
-            self.cfg.setdefault("provider", "anthropic")
+        self.cfg = migrate_credentials(load_json(CONFIG_PATH, {}))
         old_model = self.cfg.pop("model", "")
         models = self.cfg.setdefault("models", {})
         if old_model and not models.get("anthropic"):
             models["anthropic"] = old_model
         self.cfg.setdefault("provider", "gemini")
         for p in PROVIDERS:
-            keys.setdefault(p, "")
             models.setdefault(p, DEFAULT_MODELS[p])
         self.cfg.setdefault("profile", DEFAULT_PROFILE)
         self.plan = load_json(PLAN_PATH, {})
@@ -328,7 +392,13 @@ class AppState:
 
     def api_key(self):
         p = self.provider()
-        return self.cfg["keys"].get(p) or os.environ.get(ENV_KEYS[p], "")
+        return self.saved_key(p) or os.environ.get(ENV_KEYS[p], "")
+
+    def saved_key(self, provider):
+        try:
+            return read_credential(provider)
+        except CredentialStorageError:
+            return ""
 
     def model(self):
         return self.cfg["models"].get(self.provider()) or DEFAULT_MODELS[self.provider()]
@@ -342,7 +412,7 @@ class AppState:
             "profile": self.cfg["profile"],
             "has_key": bool(self.api_key()),
             "provider": self.provider(),
-            "keys_saved": {p: bool(self.cfg["keys"].get(p)) for p in PROVIDERS},
+            "keys_saved": {p: bool(self.saved_key(p)) for p in PROVIDERS},
         }
 
     def save_plan(self):
@@ -395,14 +465,18 @@ def api_build(body):
 
 def api_settings(body):
     with APP.lock:
-        if "profile" in body and str(body["profile"]).strip():
-            APP.cfg["profile"] = str(body["profile"]).strip()
         provider = body.get("provider")
-        if provider in PROVIDERS:
-            APP.cfg["provider"] = provider
+        if provider not in PROVIDERS:
+            provider = APP.provider()
         key = str(body.get("api_key", "")).strip()
         if key:
-            APP.cfg["keys"][APP.provider()] = key
+            try:
+                store_credential(provider, key)
+            except CredentialStorageError as e:
+                raise ApiError(str(e), 503) from None
+        APP.cfg["provider"] = provider
+        if "profile" in body and str(body["profile"]).strip():
+            APP.cfg["profile"] = str(body["profile"]).strip()
         APP.save_cfg()
     return APP.public_state()
 
@@ -605,3 +679,4 @@ if __name__ == "__main__":
     except Exception:
         log_error()
         raise
+
